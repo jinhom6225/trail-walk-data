@@ -775,7 +775,7 @@
   "url": "https://www.durunubi.kr/editImgUp.do?filePath=/data/koreamobility/course/summap/T_CRS_MNG0000005638.gpx"
  },
  "dnb-T_CRS_MNG0000005640": {
-  "modified": "20260527060708",
+  "modified": "20261202054003",
   "sha256": "08d277a37fc51eb00dadc64f098110806ef3c3a337aa1cc24b3f7c6bc19c506b",
   "url": "https://www.durunubi.kr/editImgUp.do?filePath=/data/koreamobility/file/2025/07/b1b67b64ee664320a2dd7bad599ac9db.gpx"
  },
@@ -838,6 +838,16 @@
   "modified": "20261019080143",
   "sha256": "70cd8014521951f50f564cc36282188721f8d9e8685cac9ed5bf816da3446237",
   "url": "https://www.durunubi.kr/editImgUp.do?filePath=/data/koreamobility/file/2026/10/b07588622b3d4ea8a1bc427409e2c595.gpx"
+ },
+ "dnb-T_CRS_MNG0000005667": {
+  "modified": "20261202054039",
+  "sha256": "50013fae41a3a998a4cfc238bbf79e274e58a3a5d382491f2bffc459136eeb52",
+  "url": "https://www.durunubi.kr/editImgUp.do?filePath=/data/koreamobility/course/summap/T_CRS_MNG0000005667.gpx"
+ },
+ "dnb-T_CRS_MNG0000005668": {
+  "modified": "20261202054144",
+  "sha256": "5109d50d3fe344cdf1d2125e8ef34da93bf5e60c261735ecf36c12b2857db44e",
+  "url": "https://www.durunubi.kr/editImgUp.do?filePath=/data/koreamobility/course/summap/T_CRS_MNG0000005668.gpx"
  },
  "dnb-T_CRS_MNG0000005671": {
   "modified": "20261118121155",
