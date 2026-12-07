@@ -3,10 +3,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from collector import collect, config, kfs
+from collector import collect, config
 from collector.errors import CallFailed
 from collector.http_client import RawResponse
 from collector.tests.support import (
+    KFS_TOTAL,
+    KFS_WITH_GPX,
     SECOND_RUN_AT,
     SECOND_RUN_UTC,
     FIRST_RUN_UTC,
@@ -22,6 +24,11 @@ from collector.tests.support import (
 
 def read_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+DNB_TOTAL = 174
+ALL_TOTAL = DNB_TOTAL + KFS_TOTAL
+KFS_NO_LINE = KFS_TOTAL - KFS_WITH_GPX
 
 
 class FirstRunTest(unittest.TestCase):
@@ -42,29 +49,25 @@ class FirstRunTest(unittest.TestCase):
             first = [item for item in items if item["routeId"] == "dnb-r-T_ROUTE_MNG0000000001"]
             self.assertEqual([item["seq"] for item in first], sorted(item["seq"] for item in first))
             self.assertEqual(items[0]["id"], "dnb-T_CRS_MNG0000005116")
-            courses = sorted((repo / "data" / "courses").glob("*.json"))
-            self.assertEqual(len(courses), 174)
+            self.assertEqual(len(list((repo / "data" / "courses").glob("dnb-*.json"))), 174)
+            self.assertEqual(len(list((repo / "data" / "courses").glob("kfs-*.json"))), KFS_TOTAL)
             doc = read_json(repo / "data" / "courses" / "dnb-T_CRS_MNG0000005116.json")
             self.assertEqual(doc["lineKm"], items[0]["lineKm"])
             state = read_json(repo / "state" / "gpx.json")
-            self.assertEqual(len(state), 174)
+            self.assertEqual(len(state), 174 + KFS_WITH_GPX)
             self.assertEqual(state["dnb-T_CRS_MNG0000005116"]["modified"], real_courses()[0]["modifiedtime"])
             hosts = result.transport.hosts()
-            self.assertEqual((hosts.count("apis.data.go.kr"), hosts.count("www.durunubi.kr")), (5, 174))
-            self.assertTrue(result.commit_message.startswith("chore(data): update trail courses (+174 new, ~0 line, ~0 info, -0 removed)"))
-            self.assertIn("코스 174", result.notice)
-            self.assertIn("summary: items=174 noLine=0", result.out)
+            self.assertEqual((hosts.count("apis.data.go.kr"), hosts.count("www.durunubi.kr")), (6, 174))
+            self.assertEqual(hosts.count("www.forest.go.kr"), KFS_WITH_GPX)
+            self.assertTrue(result.commit_message.startswith(
+                f"chore(data): update trail courses (+{ALL_TOTAL} new, ~0 line, ~0 info, -0 removed)"))
+            self.assertIn(f"코스 {ALL_TOTAL}", result.notice)
+            self.assertIn(f"summary: items={ALL_TOTAL} noLine={KFS_NO_LINE}", result.out)
             self.assertIn("pointCount min=", result.out)
 
-    def test_kfs_source_is_never_called(self):
-        self.assertFalse(config.SOURCES["kfs"])
-        with self.assertRaises(NotImplementedError):
-            kfs.fetch_courses()
-        with temp_repo() as repo, mock.patch.object(kfs, "fetch_courses", side_effect=AssertionError("called")):
-            result = run_collect(repo)
-            self.assertEqual(result.code, 0, result.text)
-            self.assertFalse(any("1400000" in url for url in result.transport.calls))
-            self.assertEqual([s["id"] for s in read_json(repo / "data" / "index.json")["sources"]], ["dnb"])
+    def test_sources_kfs_on_and_std_off(self):
+        # Replaces test_kfs_source_is_never_called (A7: kfs is now collected).
+        self.assertEqual(dict(config.SOURCES), {"dnb": True, "kfs": True, "std": False})
 
     def test_gpx_failure_on_first_run_means_no_line(self):
         target = real_courses()[0]["gpxpath"]
@@ -77,8 +80,8 @@ class FirstRunTest(unittest.TestCase):
             self.assertFalse((repo / "data" / "courses" / f"{item['id']}.json").exists())
             self.assertNotIn(item["id"], read_json(repo / "state" / "gpx.json"))
             self.assertIn("warning: gpx dnb-T_CRS_MNG0000005116", result.out)
-            self.assertIn("summary: items=174 noLine=1", result.out)
-            self.assertIn("선 없음 1", result.notice)
+            self.assertIn(f"summary: items={ALL_TOTAL} noLine={KFS_NO_LINE + 1}", result.out)
+            self.assertIn(f"선 없음 {KFS_NO_LINE + 1}", result.notice)
 
     def test_multi_track_file_uses_the_first_track(self):
         target = real_courses()[0]["gpxpath"]
@@ -115,9 +118,10 @@ class SecondRunTest(unittest.TestCase):
             self.assertEqual(result.code, 0, result.text)
             after = snapshot(repo)
             changed = sorted(name for name in after if after[name] != before.get(name))
-            self.assertEqual(changed, ["data/index.json"])
+            self.assertEqual(changed, ["data/index.json", "data/index_v2.json"])
             self.assertEqual(set(after), set(before))
             self.assertEqual(result.transport.hosts().count("www.durunubi.kr"), 0)
+            self.assertEqual(result.transport.hosts().count("www.forest.go.kr"), 0)
             self.assertEqual(read_json(repo / "data" / "index.json")["generatedAt"], SECOND_RUN_UTC)
             self.assertEqual(result.commit_message.splitlines()[0], "chore(data): refresh course index (no course changes)")
 
@@ -176,6 +180,7 @@ class SecondRunTest(unittest.TestCase):
             result = run_collect(repo, args=["--refresh-gpx"], now=SECOND_RUN_AT)
             self.assertEqual(result.code, 0, result.text)
             self.assertEqual(result.transport.hosts().count("www.durunubi.kr"), 174)
+            self.assertEqual(result.transport.hosts().count("www.forest.go.kr"), KFS_WITH_GPX)
 
     def test_removed_and_new_courses(self):
         courses = real_courses()
@@ -220,6 +225,7 @@ class AbortTest(unittest.TestCase):
             self.assertIn("174", result.notice)
             self.assertIn("139", result.notice)
             self.assertEqual(result.transport.hosts().count("www.durunubi.kr"), 0)
+            self.assertEqual(result.transport.hosts().count("www.forest.go.kr"), 0)
 
     def test_count_drop_within_20_percent_is_accepted(self):
         with temp_repo() as repo:
@@ -251,6 +257,15 @@ class AbortTest(unittest.TestCase):
                 self.assert_untouched(repo, {}, result, 3)
                 self.assertIn("courseList", result.notice)
                 self.assertEqual(len(result.transport.calls), 3)  # 1 try + 2 retries
+
+    def test_std_switched_on_without_a_collector_is_a_config_error(self):
+        # A8 hook: turning `std` on before collector/std.py exists must stop
+        # the run before any call.
+        with temp_repo() as repo, mock.patch.dict(config.SOURCES, {"std": True}):
+            result = run_collect(repo)
+            self.assertEqual(result.code, 2, result.text)
+            self.assertEqual(result.transport.calls, [])
+            self.assertIn("std", result.out)
 
     def test_missing_key(self):
         with temp_repo() as repo:

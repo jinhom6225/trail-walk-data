@@ -1,9 +1,13 @@
 """Documents of the data contract (research.md §6-2) and their files.
 
 - `data/index.json`: envelope + sources + routes + items (rewritten every
-  run so `generatedAt` stays fresh for the app's 48-hour stale rule);
+  run so `generatedAt` stays fresh for the app's 48-hour stale rule). The
+  1.0 contract: Durunubi (`dnb`) only, never another source (D31);
+- `data/index_v2.json`: the same envelope with every source, and each item
+  also carries `detailHash` (the course file's hash, D32) — read by 1.1;
 - `data/courses/<id>.json`: one line per course, rewritten only when its
-  content changes (its `generatedAt` is kept otherwise);
+  content changes (its `generatedAt` is kept otherwise). Courses of v2-only
+  sources also get a file without a line (`polyline: null`) for their text;
 - `state/gpx.json`: written only when it changes.
 Files are written atomically (temp file + rename) after the whole run is
 built and checked; nothing is written when the run is aborted.
@@ -11,15 +15,24 @@ built and checked; nothing is written when the run is aborted.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .config import COURSES_DIR, DNB_SOURCE_URL, INDEX_PATH, SCHEMA_VERSION, STATE_PATH
+from .config import (
+    COURSES_DIR,
+    DETAIL_HASH_LENGTH,
+    INDEX_PATH,
+    INDEX_V1_SOURCES,
+    INDEX_V2_PATH,
+    SCHEMA_VERSION,
+    STATE_PATH,
+)
 from .geometry import Line, decode_polyline, line_hash
 from .records import Course, Route
 
@@ -32,6 +45,8 @@ class Previous:
     items: Dict[str, Document]
     first_run: bool
     warning: Optional[str]
+    routes: Tuple[Document, ...] = ()
+    sources: Tuple[Document, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -63,20 +78,37 @@ def index_item(course: Course, line: Optional[Line]) -> Document:
     }
 
 
-def course_document(course: Course, line: Line, generated_at: str) -> Document:
-    return {
+def course_document(course: Course, line: Optional[Line], generated_at: str) -> Document:
+    """The course file. Durunubi files keep their 1.0 keys exactly; other
+    sources add `via` and may have no line (`polyline` etc. null)."""
+    doc: Document = {
         "schemaVersion": SCHEMA_VERSION,
         "id": course.id,
         "generatedAt": generated_at,
-        "polyline": line.polyline,
-        "pointCount": line.point_count,
-        "lineKm": line.line_km,
+        "polyline": line.polyline if line else None,
+        "pointCount": line.point_count if line else None,
+        "lineKm": line.line_km if line else None,
         "summary": course.summary,
         "description": course.description,
         "tourInfo": course.tour_info,
         "travelerInfo": course.traveler_info,
-        "sourceUrl": DNB_SOURCE_URL,
     }
+    if course.source not in INDEX_V1_SOURCES:
+        doc["via"] = course.via
+    doc["sourceUrl"] = course.source_url
+    return doc
+
+
+def detail_hash(doc: Mapping[str, Any]) -> str:
+    """Hash of a course file without its `generatedAt`: the app's cache key
+    for a course file (D32), also for courses without a line."""
+    body = {k: v for k, v in doc.items() if k != "generatedAt"}
+    text = json.dumps(body, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:DETAIL_HASH_LENGTH]
+
+
+def index_v2_item(item: Mapping[str, Any], doc: Optional[Mapping[str, Any]]) -> Document:
+    return dict(item, detailHash=detail_hash(doc) if doc is not None else None)
 
 
 def index_document(generated_at: str, sources: Sequence[Document], routes: Sequence[Route], items: Sequence[Document]) -> Document:
@@ -125,23 +157,41 @@ def line_from_previous(item: Optional[Mapping[str, Any]], doc: Optional[Mapping[
     return Line(polyline, point_count, line_km, start, end, tuple(box), item["lineHash"])  # type: ignore[arg-type]
 
 
+def _objects(value: Any) -> Tuple[Document, ...]:
+    return tuple(entry for entry in value if isinstance(entry, dict)) if isinstance(value, list) else ()
+
+
+def _read_index(path: Path) -> Previous:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    items = document["items"]
+    if not isinstance(items, list):
+        raise ValueError("items")
+    by_id = {}
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise ValueError("item")
+        by_id[item["id"]] = item
+    return Previous(by_id, False, None, _objects(document.get("routes")), _objects(document.get("sources")))
+
+
 def load_previous(repo: Path) -> Previous:
-    path = repo / INDEX_PATH
-    if not path.exists():
-        return Previous({}, True, None)
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-        items = document["items"]
-        if not isinstance(items, list):
-            raise ValueError("items")
-        by_id = {}
-        for item in items:
-            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
-                raise ValueError("item")
-            by_id[item["id"]] = item
-    except (OSError, ValueError, KeyError, TypeError):
-        return Previous({}, True, "data/index.json unreadable; treated as a first run")
-    return Previous(by_id, False, None)
+    """The last run: `data/index_v2.json` (every source) when readable, else
+    the 1.0 `data/index.json` (the repo before the split), else a first run."""
+    unreadable: List[str] = []
+    for relative in (INDEX_V2_PATH, INDEX_PATH):
+        path = repo / relative
+        if not path.exists():
+            continue
+        try:
+            previous = _read_index(path)
+        except (OSError, ValueError, KeyError, TypeError):
+            unreadable.append(relative.as_posix())
+            continue
+        warning = f"{', '.join(unreadable)} unreadable; {relative.as_posix()} used" if unreadable else None
+        return Previous(previous.items, False, warning, previous.routes, previous.sources)
+    if unreadable:
+        return Previous({}, True, f"{', '.join(unreadable)} unreadable; treated as a first run")
+    return Previous({}, True, None)
 
 
 def load_course_file(repo: Path, course_id: str) -> Optional[Document]:
@@ -182,9 +232,18 @@ def _write_if_changed(path: Path, text: str) -> bool:
     return True
 
 
-def apply(repo: Path, index: Document, courses: Mapping[str, Document], state_text: str) -> WriteStats:
+def apply(
+    repo: Path,
+    index: Document,
+    courses: Mapping[str, Document],
+    state_text: str,
+    index_v2: Optional[Document] = None,
+) -> WriteStats:
     """Write course files, remove course files no longer listed, then the
-    state and finally the index (the file the app reads first)."""
+    state and finally the indexes (the files the app reads first)."""
+    stray = [item.get("source") for item in index["items"] if item.get("source") not in INDEX_V1_SOURCES]
+    if stray:
+        raise ValueError("data/index.json may only list Durunubi courses")
     courses_dir = repo / COURSES_DIR
     written = sum(_write_if_changed(courses_dir / f"{cid}.json", dumps_compact(doc)) for cid, doc in sorted(courses.items()))
     deleted: List[Path] = []
@@ -194,5 +253,7 @@ def apply(repo: Path, index: Document, courses: Mapping[str, Document], state_te
                 path.unlink()
                 deleted.append(path)
     _write_if_changed(repo / STATE_PATH, state_text)
+    if index_v2 is not None:
+        write_text_atomic(repo / INDEX_V2_PATH, dumps_compact(index_v2))
     write_text_atomic(repo / INDEX_PATH, dumps_compact(index))
     return WriteStats(courses_written=written, courses_deleted=len(deleted))

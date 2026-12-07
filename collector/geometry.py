@@ -29,6 +29,16 @@ class Line:
     line_hash: str
 
 
+@dataclass(frozen=True)
+class LineRead:
+    """A course line read from one downloaded file, and how: `tracks` in the
+    file and `used` of them (0 = a route was used instead)."""
+
+    line: Line
+    tracks: int
+    used: int
+
+
 def haversine_m(a: Point, b: Point) -> float:
     lat1, lon1, lat2, lon2 = map(math.radians, (a[0], a[1], b[0], b[1]))
     h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2

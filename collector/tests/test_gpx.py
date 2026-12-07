@@ -1,6 +1,10 @@
+import io
 import unittest
+import zipfile
+from unittest import mock
 
-from collector.gpx import GpxError, parse_gpx, parse_gpx_tracks
+from collector import config, gpx as gpx_module
+from collector.gpx import GpxError, gpx_from_zip, join_tracks, parse_gpx, parse_gpx_tracks
 from collector.tests.support import hand_bytes, real_bytes
 
 GPX_HEAD = b'<?xml version="1.0" encoding="UTF-8"?><gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1">'
@@ -79,6 +83,98 @@ class BrokenGpxTest(unittest.TestCase):
 
     def test_size_cap(self):
         self.assert_refused(b" " * (6 * 1024 * 1024), "too large")
+
+
+def make_zip(members, compression=zipfile.ZIP_DEFLATED) -> bytes:
+    """A zip built in memory from (name, bytes) pairs (error paths only;
+    member bodies come from the real kfs zips where it matters)."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression) as archive:
+        for name, data in members:
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def real_kfs_gpx(number: str = "1220") -> bytes:
+    with zipfile.ZipFile(io.BytesIO(real_bytes(f"kfs_gpx_{number}.zip"))) as archive:
+        name = next(n for n in archive.namelist() if n.lower().endswith(".gpx"))
+        return archive.read(name)
+
+
+class ZipTest(unittest.TestCase):
+    def test_real_zips_give_their_single_gpx(self):
+        for number, size in (("1070", 207383), ("1210", 76028), ("1220", 159591)):
+            data = gpx_from_zip(real_bytes(f"kfs_gpx_{number}.zip"))
+            self.assertEqual(len(data), size, number)
+            self.assertTrue(data.startswith(b"<?xml"), number)
+            self.assertGreaterEqual(len(parse_gpx_tracks(data)), 1)
+
+    def test_member_name_case_and_encoding_do_not_matter(self):
+        body = real_kfs_gpx()
+        for name in ("A.GPX", "\u2554\u2557 \u2592.gpx", "dir/x.Gpx"):
+            self.assertEqual(gpx_from_zip(make_zip([(name, body), ("note.xlsx", b"x")])), body, name)
+
+    def test_refused_archives(self):
+        body = real_kfs_gpx()
+        cases = {
+            "not a zip": b"PK\x03\x04 broken",
+            "plain gpx": body,
+            "empty": b"",
+            "no gpx": make_zip([("a.xlsx", b"x")]),
+            "two gpx": make_zip([("a.gpx", body), ("b.gpx", body)]),
+            "dir only": make_zip([("x.gpx/", b"")]),
+        }
+        for label, data in cases.items():
+            with self.assertRaises(GpxError, msg=label):
+                gpx_from_zip(data)
+
+    def test_zip_bomb_guards(self):
+        bomb = make_zip([("a.gpx", b" " * (config.MAX_GPX_BYTES + 10))])
+        self.assertLess(len(bomb), 100_000)
+        with self.assertRaises(GpxError):
+            gpx_from_zip(bomb)
+        many = make_zip([(f"{i}.txt", b"x") for i in range(config.MAX_ZIP_MEMBERS + 1)] + [("a.gpx", real_kfs_gpx())])
+        with self.assertRaises(GpxError):
+            gpx_from_zip(many)
+        others = make_zip([("big.xlsx", b"0" * 2048), ("a.gpx", real_kfs_gpx())])
+        with mock.patch.object(gpx_module, "MAX_UNZIPPED_BYTES", 1024), self.assertRaises(GpxError):
+            gpx_from_zip(others)
+        with self.assertRaises(GpxError):
+            gpx_from_zip(b"PK" + b"\x00" * (config.MAX_ZIP_BYTES + 1))
+
+    def test_member_over_the_gpx_cap(self):
+        data = make_zip([("a.gpx", b" " * 4096)], compression=zipfile.ZIP_STORED)
+        with mock.patch.object(gpx_module, "MAX_GPX_BYTES", 1024), self.assertRaises(GpxError):
+            gpx_from_zip(data)
+
+    def test_messages_never_carry_member_names(self):
+        data = make_zip([("SECRET_NAME.xlsx", b"x")])
+        with self.assertRaises(GpxError) as caught:
+            gpx_from_zip(data)
+        self.assertNotIn("SECRET_NAME", str(caught.exception))
+
+
+class JoinTracksTest(unittest.TestCase):
+    A = [(35.0, 127.0), (35.01, 127.0)]
+    B = [(35.01001, 127.0), (35.02, 127.0), (35.03, 127.0)]  # starts ~1 m after A
+    FAR = [(35.5, 127.5), (35.6, 127.5)]
+
+    def test_consecutive_close_tracks_join(self):
+        points, used = join_tracks([self.A, self.B], max_gap_m=50)
+        self.assertEqual((points, used), (self.A + self.B, 2))
+
+    def test_longest_chain_wins(self):
+        short = [(36.0, 128.0), (36.001, 128.0)]
+        points, used = join_tracks([short, self.A, self.B], max_gap_m=50)
+        self.assertEqual((points, used), (self.A + self.B, 2))
+        points, used = join_tracks([self.A, self.FAR], max_gap_m=50)
+        self.assertEqual((points, used), (self.FAR, 1))
+
+    def test_stub_tracks_are_skipped(self):
+        points, used = join_tracks([[(35.0, 127.0)], self.A, []], max_gap_m=50)
+        self.assertEqual((points, used), (self.A, 1))
+        with self.assertRaises(GpxError):
+            join_tracks([[(35.0, 127.0)], []], max_gap_m=50)
 
 
 if __name__ == "__main__":

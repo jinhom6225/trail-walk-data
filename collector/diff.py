@@ -49,8 +49,15 @@ class Diff:
         return subject + "\n\n" + "\n".join(body) + "\n"
 
 
-def _without(item: Item, key: str) -> Dict[str, Any]:
-    return {k: v for k, v in item.items() if k != key}
+# Not compared as "info": the line has its own bucket, and `detailHash`
+# (index_v2 only) follows the course file, whose changes arrive as
+# `details_changed`. Ignoring it also keeps the first v2 run (previous =
+# 1.0 index without the key) from reporting every course as updated.
+_NOT_INFO = frozenset({"lineHash", "detailHash"})
+
+
+def _info(item: Item) -> Dict[str, Any]:
+    return {k: v for k, v in item.items() if k not in _NOT_INFO}
 
 
 def compare(previous: Mapping[str, Item], current: Sequence[Item], details_changed: AbstractSet[str] = frozenset()) -> Diff:
@@ -68,7 +75,7 @@ def compare(previous: Mapping[str, Item], current: Sequence[Item], details_chang
             new.append(change)
         elif old.get("lineHash") != item.get("lineHash"):
             line_changed.append(change)
-        elif _without(old, "lineHash") != _without(item, "lineHash") or course_id in details_changed:
+        elif _info(old) != _info(item) or course_id in details_changed:
             updated.append(change)
     removed = [Change(cid, str(old.get("name", ""))) for cid, old in previous.items() if cid not in seen]
     return Diff(tuple(new), tuple(line_changed), tuple(updated), tuple(removed))

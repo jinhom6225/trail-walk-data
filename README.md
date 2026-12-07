@@ -9,20 +9,26 @@ GitHub Actions가 하루 1번(04:00 KST 예약, 실제 시작은 보통 몇 시�
 
 - 출처: 한국관광공사 두루누비 정보 서비스 (공공데이터포털 15101974),
   https://www.data.go.kr/data/15101974/openapi.do
-- 산림청 숲서비스 및 둘레길 정보(15158968)는 개발계정 심의 중이라 **꺼져 있습니다**
-  (`collector/config.py`의 `SOURCES["kfs"] = False`, 할 일은 `collector/kfs.py`).
+- 출처: 산림청 숲서비스 및 둘레길 정보 (공공데이터포털 15158968, 지리산둘레길 구간),
+  https://www.data.go.kr/data/15158968/openapi.do — `data/index_v2.json`에만 들어갑니다.
+- 전국길관광정보표준데이터(15017321, `std`)는 자리만 있고 꺼져 있습니다(`config.SOURCES["std"]`, plan A8).
 
 ## 앱이 읽는 파일
 
 ```
 https://raw.githubusercontent.com/jinhom6225/trail-walk-data/main/data/index.json
+https://raw.githubusercontent.com/jinhom6225/trail-walk-data/main/data/index_v2.json
 https://raw.githubusercontent.com/jinhom6225/trail-walk-data/main/data/courses/<id>.json
 ```
 
 - `data/index.json` — `schemaVersion` · `generatedAt` · `sources[]` · `routes[]` · `items[]`.
   성공한 회차마다 `generatedAt`이 새로 바뀝니다(앱의 48시간 "기준 자료" 표시 기준).
+  **1.0 앱 계약 그대로 두루누비(`dnb`)만** 들어갑니다(다른 출처가 섞이면 1.0 앱이 파일을 버림).
+- `data/index_v2.json` — 같은 봉투에 모든 출처(`dnb` + `kfs`). 항목마다 `detailHash`
+  (코스 파일에서 `generatedAt`을 뺀 내용의 sha256 앞 12자리, 선 없는 코스의 캐시 키)가 더 붙습니다. 1.1 앱이 읽습니다.
 - `data/courses/<id>.json` — 코스 하나의 선(Google encoded polyline, 정밀도 5)과 소개 글.
-  내용이 바뀔 때만 다시 씁니다. `hasLine=false`인 코스는 이 파일이 없습니다.
+  내용이 바뀔 때만 다시 씁니다. 두루누비 코스는 `hasLine=false`면 이 파일이 없고,
+  산림청 코스는 선이 없어도 파일이 있습니다(`polyline`·`pointCount`·`lineKm` = null, 소개·`via`(경유) 글).
 - 데이터 계약(필드 뜻·단위)은 앱 설계 문서 `trail_walk_guide/research.md` §6-2
   "데이터 계약"이 기준입니다. 요약:
   - id `dnb-<crsIdx>`, 길 id `dnb-r-<routeIdx>`, 좌표 `[위도, 경도]` 소수 5자리,
@@ -36,10 +42,29 @@ https://raw.githubusercontent.com/jinhom6225/trail-walk-data/main/data/courses/<
 - 코스 목록·길 목록: 100건씩 빈 쪽이 나올 때까지 받고, 받은 건수가 `totalCount`와 다르면 실패.
 - GPX: `state/gpx.json`의 `modifiedtime`·URL과 다른 코스만 다시 받습니다(1초에 1번, 실패 시 2번 재시도).
   원본 GPX는 커밋하지 않습니다. 받기에 실패하면 이전 선을 그대로 두고 다음 회차에 다시 받습니다.
-- GPX는 첫 번째 `trk`만 씁니다(일부 파일에 같은 코스가 `trk` 두 개로 들어 있음). `wpt`는 무시합니다.
+- 두루누비 GPX는 첫 번째 `trk`만 씁니다(일부 파일에 같은 코스가 `trk` 두 개로 들어 있음). `wpt`는 무시합니다.
+- 산림청 GPX: API의 `http://www.forest.go.kr/…_gpx.zip`을 `https`로 바꿔 받고(리다이렉트는 계속 거부, 키 안 보냄),
+  zip(크기·멤버 수·풀린 크기 제한)에서 `.gpx` 하나만 꺼냅니다. 한 코스가 `trk` 여러 개로 나뉘어 있어,
+  앞 트랙 끝과 다음 트랙 시작이 50m 이내면 이어 붙이고 그중 가장 긴 줄을 씁니다.
+  원천에 변경 시각이 없어 7일(`KFS_GPX_REFETCH_DAYS`)마다 다시 받아 sha256으로 비교합니다(같으면 이전 선 유지).
+  `state/gpx.json`의 산림청 항목에는 `fetched`(받은 날, UTC)·`last`(ok·failed·skipped)가 더 있습니다.
+  받는 순서: 지난 회차에 시간 예산으로 건너뛴 코스 → 처음 받는 코스 → 오래전에 받은 코스 → 지난 회차에 실패한 코스.
+- 산림청 GPX 받기에는 회차당 시간 예산(`KFS_GPX_BUDGET_SECONDS` = 300초)이 있습니다. 넘으면 남은 코스는
+  받지 않고 이전 선(없으면 선 없음)을 그대로 둡니다(알림 ⚠️). 두루누비가 항상 먼저 처리되고 예산이 없습니다.
+- 폐쇄 구간 제외(산림청): 경유 글(`dullegilvia`)에 "폐쇄"가 있거나, 소개·상세 소개의 한 문장에
+  "폐쇄되었/폐쇄됐/폐쇄됨"과 "구간/길/코스"가 함께 있고 "일부·기간·임시·한시·철에"가 없으면 뺍니다
+  (지금은 dulle_26 목아재–당재 "(2019년에 폐쇄)"). 알림·커밋 메시지에 id를 적고, 20% 규칙의 "줄어든 수"에는
+  넣지 않습니다. 다만 폐쇄로 빠지는 행이 원천 행의 20%를 넘으면 산림청을 이번 회차에서 건너뜁니다(이전 자료 유지).
+- 산림청 쪽에서 어떤 오류가 나도(인코딩·예상 못 한 예외 포함) 산림청만 건너뛰고 두루누비는 기록합니다.
+  `index_v2.json`을 읽지 못한 회차에 산림청까지 실패하면 산림청 코스 파일·state를 지우지 않고 그대로 둡니다.
+- zip 멤버는 무압축(stored)·deflate만 풉니다.
+- 산림청 값: 이름 "지리산둘레길 {시작}–{도착}", `seq`·`level`·`updated` null, `loop`·`reservation` false,
+  `region`은 소개 첫 문장의 "○○도 ○○군/시"(→ "경남 산청군"), `durationMin`은 "2~3"(시간) → 큰 값 × 60.
 - 선 단순화: Douglas-Peucker 허용 오차 5m, 고도는 버립니다.
-- 20% 규칙: 코스 수가 이전보다 20% 넘게 줄거나 검증 탈락이 20%를 넘으면 이번 회차를 버리고
+- 20% 규칙(출처별): 두루누비 코스 수가 이전보다 20% 넘게 줄거나 검증 탈락이 20%를 넘으면 이번 회차를 버리고
   (아무 파일도 쓰지 않음) 실패로 끝냅니다. 앱은 마지막 정상 자료를 그대로 씁니다.
+  산림청 쪽이 API 실패·20% 규칙에 걸리면 산림청만 이전 자료(항목·코스 파일·state)를 그대로 두고
+  두루누비는 정상 기록합니다(알림에 ⚠️).
 - 바뀐 내용(새 코스·선 바뀜·정보 바뀜·사라짐)은 커밋 메시지와 Telegram 알림에 들어갑니다.
 
 ## 워크플로
@@ -62,7 +87,7 @@ https://raw.githubusercontent.com/jinhom6225/trail-walk-data/main/data/courses/<
 
 ```sh
 python3.12 -m unittest discover -s collector/tests -t .   # 네트워크 없이 (소켓 차단)
-python3.12 -m collector.collect                             # 실제 수집 (API 약 5회 + 바뀐 GPX)
+python3.12 -m collector.collect                             # 실제 수집 (API 약 6회 + 바뀐 GPX)
 ```
 
 - 서비스키는 환경 변수 `DATA_GO_KR_SERVICE_KEY`, 없으면 `~/.secrets/datagokr/service_key`에서 읽습니다.

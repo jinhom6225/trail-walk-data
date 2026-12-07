@@ -119,6 +119,8 @@ class GpxUrlTest(unittest.TestCase):
             "https://www.durunubi.kr/editImgUp.do?filePath=/../a.gpx",
             "https://www.durunubi.kr/editImgUp.do?filePath=/a.gpx#f",
             "https://www.durunubi.kr/editImgUp.do?filePath=/a b.gpx",
+            # The kfs zip host is allowed for downloads, never as a dnb GPX link.
+            "https://www.forest.go.kr/editImgUp.do?filePath=/a.gpx",
         ):
             self.assertIsNone(check_gpx_url(url), url)
 

@@ -12,7 +12,7 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from .config import GPX_ORIGINS, GPX_PATH
+from .config import DNB_GPX_ORIGINS, DNB_SOURCE_URL, GPX_PATH
 from .textclean import clean_text
 
 SOURCE = "dnb"
@@ -44,24 +44,29 @@ class Route:
 
 @dataclass(frozen=True)
 class Course:
+    """One course of any source. `modified` is the source's change stamp
+    ("" when the source has none, as kfs); `updated` is its day or None."""
+
     id: str
     source: str
     name: str
     route_id: str
     seq: Optional[int]
     region: Optional[str]
-    distance_km: float
-    duration_min: int
+    distance_km: Optional[float]
+    duration_min: Optional[int]
     level: Optional[int]
     loop: bool
     reservation: bool
     modified: str
-    updated: str
+    updated: Optional[str]
     gpx_url: Optional[str]
     summary: str
     description: str
     tour_info: str
     traveler_info: str
+    via: str = ""
+    source_url: str = DNB_SOURCE_URL
 
 
 def _safe_id(raw: Dict[str, Any], field: str) -> str:
@@ -99,7 +104,7 @@ def check_gpx_url(url: Any) -> Optional[str]:
     if any(ch <= " " or ch == "\x7f" for ch in url):
         return None
     parts = urllib.parse.urlsplit(url)
-    if (parts.scheme, parts.netloc) not in GPX_ORIGINS or parts.path != GPX_PATH or parts.fragment:
+    if (parts.scheme, parts.netloc) not in DNB_GPX_ORIGINS or parts.path != GPX_PATH or parts.fragment:
         return None
     query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
     if len(query) != 1 or query[0][0] != "filePath":

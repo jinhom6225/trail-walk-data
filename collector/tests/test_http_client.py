@@ -109,6 +109,14 @@ class GpxFetcherTest(unittest.TestCase):
                 fetcher.fetch(url)
         self.assertEqual(transport.urls, [])
 
+    def test_forest_https_zip_is_allowed_but_not_http(self):
+        zip_url = "https://www.forest.go.kr/images/data/down/trail/1070_gpx.zip"
+        fetcher, transport, _ = self.fetcher(RawResponse(200, b"PK"))
+        self.assertEqual(fetcher.fetch(zip_url), b"PK")
+        with self.assertRaises(CallFailed):
+            fetcher.fetch("http://www.forest.go.kr/images/data/down/trail/1070_gpx.zip")
+        self.assertEqual(transport.urls, [zip_url])
+
     def test_empty_body_fails(self):
         fetcher, _, _ = self.fetcher(*[RawResponse(200, b"")] * 3)
         with self.assertRaises(CallFailed):

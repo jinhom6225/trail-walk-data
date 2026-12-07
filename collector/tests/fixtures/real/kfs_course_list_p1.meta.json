@@ -1,0 +1,11 @@
+{
+  "name": "kfs_course_list_p1",
+  "url": "https://apis.data.go.kr/1400000/trailInfoService/getforestservice",
+  "params": {
+    "pageNo": "1",
+    "numOfRows": "100"
+  },
+  "status": 200,
+  "content_type": "application/xml",
+  "bytes": 33167
+}
