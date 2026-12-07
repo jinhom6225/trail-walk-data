@@ -112,3 +112,9 @@ class TrackedFilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoticeEchoTest(unittest.TestCase):
+    def test_notice_text_cannot_issue_workflow_commands(self):
+        self.assertNotIn('echo "${text}"', COLLECT)
+        self.assertIn("printf '%s\\n' \"${text}\" | sed 's/^::/: :/'", COLLECT)

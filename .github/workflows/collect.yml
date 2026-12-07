@@ -128,7 +128,9 @@ jobs:
           else
             text="$(printf '%s\n❌ trail-walk-data 수집 실패 (%s, %s)\n%s' "${body}" "${STATUS}" "${TRIGGER}" "${RUN_URL}")"
           fi
-          echo "${text}"
+          # Course names come from public APIs: break any leading "::" so a
+          # name can never be read as a workflow command.
+          printf '%s\n' "${text}" | sed 's/^::/: :/'
           if [ -z "${TELEGRAM_BOT_TOKEN}" ] || [ -z "${TELEGRAM_CHAT_ID}" ]; then
             echo "::warning::TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not set; Telegram notices are off"
             exit 0
