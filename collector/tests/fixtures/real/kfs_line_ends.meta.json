@@ -1,0 +1,6 @@
+{
+  "name": "kfs_line_ends",
+  "what": "first and last point ([lat, lon]) of every kfs course line as the collector read it from the real forest.go.kr GPX zips",
+  "origin": "start/end of the 21 kfs items with a line in a local collector run's index_v2.json (generatedAt 2026-12-07T06:04:51Z)",
+  "note": "kfs-dulle_22 is stored as the GPX gives it: it starts at 오미, not 송정"
+}

@@ -17,14 +17,14 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
-from . import kfs, std
+from . import kfs, kfs_orient, std
 from .config import DNB_COURSE_LIST, DNB_ROUTE_LIST, INDEX_V1_SOURCES, KFS_GPX_BUDGET_SECONDS, KFS_GPX_REFETCH_DAYS
 from .durunubi import fetch_all as dnb_fetch_all
 from .errors import ConfigError
 from .errors import RunAborted
 from .geocode import Geocoder
 from .std_ids import IdRegistry
-from .geometry import LineRead, build_line
+from .geometry import Line, LineRead, build_line
 from .gpx import parse_gpx, parse_gpx_tracks
 from .http_client import ApiClient
 from .records import Course, RecordInvalid, Route, parse_course, parse_route
@@ -71,7 +71,9 @@ class Source:
     refetch.py; None = only when the source's stamp or URL changes).
     `locate`: for a source without ids or coordinates, gives the fetched
     courses their stable ids and points (run after the invalid-row guard,
-    before the drop guard)."""
+    before the drop guard). `orient`: turns the lines of the source's
+    courses that run against the course name (kfs, collector/kfs_orient.py);
+    it gets every line of the run, downloaded or reused."""
 
     id: str
     fetch: Callable[[ApiClient, Log], Fetched]
@@ -81,6 +83,7 @@ class Source:
     gpx_budget_seconds: Optional[float] = None
     refetch_days: Optional[int] = None
     locate: Optional[Callable[[Fetched, LocateTools, Log], Fetched]] = None
+    orient: Optional[Callable[[Sequence[Course], Mapping[str, Line]], kfs_orient.Oriented]] = None
 
 
 def parse_rows(
@@ -131,12 +134,16 @@ def _id_number(course: Course) -> Tuple[int, str]:
 def fetch_kfs(client: ApiClient, log: Log) -> Fetched:
     rows = kfs.fetch_all(client)
     parsed, invalid = parse_rows(rows, kfs.parse_course, log, label="kfs course")
+    parsed = kfs.fill_regions(parsed)
     closed = tuple(sorted((c.id for c in parsed if kfs.is_closed(c)), key=_number_of))
     courses = sorted((c for c in parsed if c.id not in closed), key=_id_number)
     for course_id in closed:
         log(f"info: {course_id}: closed in the source text; left out")
+    for course in courses:
+        if course.region is None:
+            log(f"info: {course.id}: no 시군 in the source text; region null")
     log(f"fetched kfs: courses={len(rows)} invalid={invalid} closed={len(closed)} "
-        f"noGpx={sum(c.gpx_url is None for c in courses)}")
+        f"noGpx={sum(c.gpx_url is None for c in courses)} noRegion={sum(c.region is None for c in courses)}")
     return Fetched("kfs", tuple(courses), (kfs.ROUTE,) if courses else (), len(rows), invalid, closed)
 
 
@@ -200,7 +207,8 @@ def _kfs_note(course: Course, read: LineRead) -> Optional[str]:
 REGISTRY: Mapping[str, Source] = {
     "dnb": Source("dnb", fetch_dnb, read_dnb_line, _dnb_note, required=True),
     "kfs": Source("kfs", fetch_kfs, kfs.read_line, _kfs_note, required=False,
-                  gpx_budget_seconds=KFS_GPX_BUDGET_SECONDS, refetch_days=KFS_GPX_REFETCH_DAYS),
+                  gpx_budget_seconds=KFS_GPX_BUDGET_SECONDS, refetch_days=KFS_GPX_REFETCH_DAYS,
+                  orient=kfs_orient.orient_lines),
     "std": Source("std", fetch_std, None, lambda course, read: None, required=False, locate=locate_std),
 }
 

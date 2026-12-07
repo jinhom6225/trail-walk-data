@@ -10,6 +10,7 @@ files, routes, source entry and state forward unchanged.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -75,6 +76,7 @@ class Built:
     out_of_time: int = 0
     unlocated: Tuple[str, ...] = ()
     duplicates: Tuple[str, ...] = ()
+    flipped: int = 0
 
 
 @dataclass
@@ -94,6 +96,7 @@ class _Acc:
     failed: int = 0
     multi_track: int = 0
     out_of_time: int = 0
+    flipped: int = 0
 
 
 @dataclass(frozen=True)
@@ -188,7 +191,7 @@ def _fetch_order(source: Source, courses: Sequence[Course], state: Mapping[str, 
 
 def _resolve_all(run: SourceRun, ctx: _Ctx, acc: _Acc) -> Dict[str, Tuple[LineOutcome, Optional[Document]]]:
     """Lines of every course, downloaded in priority order within the
-    source's time budget."""
+    source's time budget, then oriented (`Source.orient`)."""
     source, fetched = run.source, run.fetched
     assert fetched is not None
     started, budget, today = ctx.monotonic(), source.gpx_budget_seconds, ctx.generated_at[:10]
@@ -204,7 +207,24 @@ def _resolve_all(run: SourceRun, ctx: _Ctx, acc: _Acc) -> Dict[str, Tuple[LineOu
         acc.multi_track += outcome.extra_tracks
         acc.out_of_time += outcome.out_of_time
         outcomes[course.id] = (outcome, old_doc)
-    return outcomes
+    return _oriented(run, outcomes, ctx, acc)
+
+
+Outcomes = Dict[str, Tuple[LineOutcome, Optional[Document]]]
+
+
+def _oriented(run: SourceRun, outcomes: Outcomes, ctx: _Ctx, acc: _Acc) -> Outcomes:
+    """The source's lines (downloaded or reused) turned where they run
+    against the course name; a turned line is a new line (new hash)."""
+    if run.source.orient is None or run.fetched is None:
+        return outcomes
+    lines = {cid: outcome.line for cid, (outcome, _) in outcomes.items() if outcome.line is not None}
+    oriented = run.source.orient(run.fetched.courses, lines)
+    acc.flipped += len(oriented.flipped)
+    ctx.log(f"oriented {run.source.id}: lines={len(lines)} flipped={len(oriented.flipped)}")
+    return {cid: ((dataclasses.replace(outcome, line=oriented.lines[cid]), doc) if cid in oriented.flipped
+                  else (outcome, doc))
+            for cid, (outcome, doc) in outcomes.items()}
 
 
 def _add_fetched(acc: _Acc, run: SourceRun, ctx: _Ctx) -> None:
@@ -283,7 +303,7 @@ def _merge(into: _Acc, part: _Acc) -> None:
     into.docs.update(part.docs)
     into.state.update(part.state)
     into.details_changed |= part.details_changed
-    for name in ("downloads", "failed", "multi_track", "out_of_time"):
+    for name in ("downloads", "failed", "multi_track", "out_of_time", "flipped"):
         setattr(into, name, getattr(into, name) + getattr(part, name))
 
 
@@ -353,4 +373,5 @@ def build_outputs(
         out_of_time=acc.out_of_time,
         unlocated=tuple(unlocated),
         duplicates=tuple(duplicates),
+        flipped=acc.flipped,
     )

@@ -49,6 +49,10 @@ KFS_GPX_REFETCH_DAYS: Final = 7
 # A section whose intro, detail or via text has this word is closed
 # (dulle_26 "2019년에 폐쇄") and is left out; it never counts as a lost row.
 KFS_CLOSED_MARK: Final = "폐쇄"
+# Line direction (collector/kfs_orient.py): a place of the course name is at
+# the line end within this distance of where the neighbouring courses put it,
+# when the other end is farther than this and at least twice as far.
+KFS_ORIENT_NEAR_M: Final = 2000.0
 
 # 전국길관광정보표준데이터 (15017321): JSON list without the `response`
 # wrapper, ~1,344 rows; no coordinates (start/end come from the geocoder).

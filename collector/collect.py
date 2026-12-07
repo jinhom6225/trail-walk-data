@@ -216,7 +216,8 @@ def _summary(built: Built, invalid: int, elapsed: float) -> List[str]:
     return [
         f"summary: items={built.total} noLine={built.no_line} invalid={invalid} new={len(diff.new)} "
         f"lineChanged={len(diff.line_changed)} updated={len(diff.updated)} removed={len(diff.removed)} "
-        f"gpxDownloaded={built.downloads} gpxFailed={built.gpx_failed} gpxMultiTrack={built.multi_track}",
+        f"gpxDownloaded={built.downloads} gpxFailed={built.gpx_failed} gpxMultiTrack={built.multi_track} "
+        f"lineFlipped={built.flipped}",
         f"stats: pointCount min={counts[0]} median={statistics.median(counts):g} max={counts[-1]} "
         f"elapsed={elapsed:.1f}s",
         "sources: " + " ".join(f"{source_id}={count}" for source_id, count in built.counts)

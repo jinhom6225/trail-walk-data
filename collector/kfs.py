@@ -15,11 +15,13 @@ Real-response facts (fixtures in tests/fixtures/real/kfs_*, 2026-12-07):
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 import urllib.parse
 import xml.etree.ElementTree as ET
-from typing import Any, Dict, List, Optional
+from collections import Counter
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .config import (
     KFS_CLOSED_MARK,
@@ -156,6 +158,83 @@ def parse_region(intro: str) -> Optional[str]:
     first = _SENTENCE_END.split(intro or "", maxsplit=1)[0]
     match = _REGION.search(first)
     return f"{PROVINCES[match.group(1)]} {match.group(2)}" if match else None
+
+
+# --- regions the first sentence does not give --------------------------------
+
+_TOWN = re.compile(r"\s*([가-힣]{1,4}?[읍면])")
+
+
+def _texts(course: Course) -> Tuple[str, str]:
+    return course.summary, course.description
+
+
+def _counties(courses: Sequence[Course]) -> Dict[str, str]:
+    """County name -> "경남 산청군", from every "○○도 ○○군" the list writes;
+    a county written under two provinces takes the one written most (a tie
+    is unknown: dulle_14 once says "전라북도 구례군", the rest 전라남도)."""
+    votes: Dict[str, Counter] = {}
+    for course in courses:
+        for text in _texts(course):
+            for match in _REGION.finditer(text):
+                votes.setdefault(match.group(2), Counter())[PROVINCES[match.group(1)]] += 1
+    counties: Dict[str, str] = {}
+    for county, provinces in votes.items():
+        ranked = provinces.most_common(2)
+        if len(ranked) == 1 or ranked[0][1] > ranked[1][1]:
+            counties[county] = f"{ranked[0][0]} {county}"
+    return counties
+
+
+def _towns(courses: Sequence[Course], counties: Mapping[str, str]) -> Dict[str, str]:
+    """읍/면 -> region, from "산청군 시천면" written right after a known
+    county; a town found under two counties is unknown."""
+    seen: Dict[str, set] = {}
+    for course in courses:
+        for text in _texts(course):
+            for county, region in counties.items():
+                for found in re.finditer(re.escape(county), text):
+                    town = _TOWN.match(text, found.end())
+                    if town:
+                        seen.setdefault(town.group(1), set()).add(region)
+    towns = {town: next(iter(regions)) for town, regions in seen.items() if len(regions) == 1}
+    # A county seat has the county's name: 하동읍 is in 하동군.
+    for county, region in counties.items():
+        if county.endswith("군"):
+            towns.setdefault(county[:-1] + "읍", region)
+    return towns
+
+
+def _first_place(text: str, places: Mapping[str, str]) -> Optional[str]:
+    """The region of the place written first in `text` (not inside a longer
+    word: the letter before it is not Hangul)."""
+    best: Optional[Tuple[int, int, str]] = None
+    for place, region in places.items():
+        start = 0
+        while (index := text.find(place, start)) >= 0:
+            if index == 0 or not "가" <= text[index - 1] <= "힣":
+                key = (index, -len(place), region)
+                best = key if best is None or key < best else best
+                break
+            start = index + 1
+    return best[2] if best else None
+
+
+def fill_regions(courses: Sequence[Course]) -> List[Course]:
+    """Courses whose first intro sentence gave no region get one from their
+    own intro (then detail): the first county or 읍/면 it names that the
+    other rows of the list place ("구례군 토지면" -> 전남 구례군 · "시천면"
+    -> 경남 산청군 · "하동읍" -> 경남 하동군). Nothing else is guessed: a row
+    naming no known place keeps None. Returns new records."""
+    counties = _counties(courses)
+    places = {**_towns(courses, counties), **counties}
+    filled: List[Course] = []
+    for course in courses:
+        region = course.region
+        if region is None:
+            region = next((found for text in _texts(course) if (found := _first_place(text, places))), None)
+        filled.append(course if region == course.region else dataclasses.replace(course, region=region))
+    return filled
 
 
 def check_gpx_url(url: Any) -> Optional[str]:
