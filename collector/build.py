@@ -73,6 +73,8 @@ class Built:
     skipped: Tuple[Tuple[str, str], ...] = ()
     closed: Tuple[str, ...] = ()
     out_of_time: int = 0
+    unlocated: Tuple[str, ...] = ()
+    duplicates: Tuple[str, ...] = ()
 
 
 @dataclass
@@ -143,7 +145,9 @@ def resolve_line(
     without a change stamp: downloaded less than `refetch_days` ago);
     otherwise download. A failed download, or no time left in the source's
     budget, keeps the previous line."""
-    if course.gpx_url is None or source.read_line is None:
+    if source.read_line is None:  # a source without GPX files (std): no line, nothing to say
+        return LineOutcome(None, None, False, False)
+    if course.gpx_url is None:
         log(f"warning: gpx {course.id}: no usable GPX URL; no line")
         return LineOutcome(None, None, False, False)
     tracked = source.refetch_days is not None
@@ -225,7 +229,10 @@ def _add_fetched(acc: _Acc, run: SourceRun, ctx: _Ctx) -> None:
         if in_v1:
             acc.v1_items.append(item)
     entry = _source_entry(source.id, len(fetched.courses), ctx.generated_at)
-    acc.v2_sources.append(entry)
+    # A source with nothing to publish yet (std before any address was
+    # located) is not listed; the 1.0 index sources always are.
+    if fetched.courses or in_v1:
+        acc.v2_sources.append(entry)
     acc.v2_routes.extend(fetched.routes)
     if in_v1:
         acc.v1_sources.append(entry)
@@ -316,6 +323,8 @@ def build_outputs(
     counts: List[Tuple[str, int]] = []
     skipped: List[Tuple[str, str]] = []
     closed: List[str] = []
+    unlocated: List[str] = []
+    duplicates: List[str] = []
     for run in runs:
         part, reason = _source_part(run, ctx)
         _merge(acc, part)
@@ -324,6 +333,8 @@ def build_outputs(
             skipped.append((run.source.id, reason))
         elif run.fetched is not None:
             closed.extend(run.fetched.closed)
+            unlocated.extend(run.fetched.unlocated)
+            duplicates.extend(run.fetched.duplicates)
     return Built(
         index=index_document(generated_at, acc.v1_sources, acc.v1_routes, acc.v1_items),
         index_v2=index_document(generated_at, acc.v2_sources, acc.v2_routes, acc.v2_items),
@@ -340,4 +351,6 @@ def build_outputs(
         skipped=tuple(skipped),
         closed=tuple(closed),
         out_of_time=acc.out_of_time,
+        unlocated=tuple(unlocated),
+        duplicates=tuple(duplicates),
     )

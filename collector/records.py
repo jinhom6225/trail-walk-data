@@ -10,7 +10,7 @@ import math
 import re
 import urllib.parse
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from .config import DNB_GPX_ORIGINS, DNB_SOURCE_URL, GPX_PATH
 from .textclean import clean_text
@@ -42,15 +42,32 @@ class Route:
         return {"id": self.id, "source": self.source, "name": self.name, "summary": self.summary}
 
 
+Point = Tuple[float, float]
+
+
+@dataclass(frozen=True)
+class Address:
+    """A place as the source writes it: road-name and lot-number address
+    (either may be "")."""
+
+    road: str
+    jibun: str
+
+
 @dataclass(frozen=True)
 class Course:
     """One course of any source. `modified` is the source's change stamp
-    ("" when the source has none, as kfs); `updated` is its day or None."""
+    ("" when the source has none, as kfs); `updated` is its day or None.
+
+    Courses without a line (std) may still have `start`/`end` points (from
+    the geocoder, [lat, lon]); `start_address`/`end_address` are what the
+    geocoder reads and are never written to a file. `route_id` is None for
+    a course that belongs to no route (std)."""
 
     id: str
     source: str
     name: str
-    route_id: str
+    route_id: Optional[str]
     seq: Optional[int]
     region: Optional[str]
     distance_km: Optional[float]
@@ -67,6 +84,14 @@ class Course:
     traveler_info: str
     via: str = ""
     source_url: str = DNB_SOURCE_URL
+    agency: str = ""
+    phone: str = ""
+    start: Optional[Point] = None
+    end: Optional[Point] = None
+    start_address: Optional[Address] = None
+    end_address: Optional[Address] = None
+    # The source's row fingerprint that keeps an id stable (std); never written.
+    match_key: Tuple[str, ...] = ()
 
 
 def _safe_id(raw: Dict[str, Any], field: str) -> str:

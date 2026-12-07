@@ -9,7 +9,7 @@ import urllib.parse
 
 from collector import mask_key
 from collector.http_client import UrllibTransport
-from collector.tests.support import FAKE_KEY, hand_bytes, run_collect, snapshot, temp_repo
+from collector.tests.support import FAKE_JUSO_COORD_KEY, FAKE_JUSO_SEARCH_KEY, FAKE_KEY, hand_bytes, run_collect, snapshot, temp_repo
 from collector.tests.test_http_client import FakeHttpHandler
 
 LEAKS = (FAKE_KEY, urllib.parse.quote(FAKE_KEY, safe=""), urllib.parse.quote_plus(FAKE_KEY), "serviceKey=")
@@ -73,6 +73,24 @@ class MaskKeyTest(unittest.TestCase):
         lines = set(out.getvalue().splitlines())
         for form in LEAKS[:3]:
             self.assertIn("::add-mask::" + mask_key.escape_command_value(form), lines)
+
+    def test_registers_juso_keys_when_set(self):
+        out = io.StringIO()
+        env = {"GITHUB_ACTIONS": "true", "DATA_GO_KR_SERVICE_KEY": FAKE_KEY,
+               "JUSO_SEARCH_KEY": FAKE_JUSO_SEARCH_KEY, "JUSO_COORD_KEY": FAKE_JUSO_COORD_KEY}
+        self.assertEqual(mask_key.main(env, out), 0)
+        lines = set(out.getvalue().splitlines())
+        for key in (FAKE_JUSO_SEARCH_KEY, FAKE_JUSO_COORD_KEY):
+            for form in (key, urllib.parse.quote(key, safe=""), urllib.parse.quote_plus(key)):
+                self.assertIn("::add-mask::" + mask_key.escape_command_value(form), lines)
+
+    def test_juso_keys_are_optional(self):
+        out = io.StringIO()
+        env = {"GITHUB_ACTIONS": "true", "DATA_GO_KR_SERVICE_KEY": FAKE_KEY, "JUSO_SEARCH_KEY": "", "JUSO_COORD_KEY": " "}
+        self.assertEqual(mask_key.main(env, out), 0)
+        only_data_key = io.StringIO()
+        mask_key.main({"GITHUB_ACTIONS": "true", "DATA_GO_KR_SERVICE_KEY": FAKE_KEY}, only_data_key)
+        self.assertEqual(out.getvalue(), only_data_key.getvalue())
 
     def test_escape_command_value(self):
         self.assertEqual(mask_key.escape_command_value("a%2Bb\r\n"), "a%252Bb%0D%0A")

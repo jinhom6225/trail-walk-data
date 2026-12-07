@@ -49,6 +49,16 @@ class CollectWorkflowTest(unittest.TestCase):
         self.assertLess(collect.index("collector.mask_key"), collect.index("collector.collect"))
         self.assertNotIn("set -x", COLLECT + KEEPALIVE)
 
+    def test_juso_keys_sit_beside_the_data_key_and_are_masked_first(self):
+        collect = step(COLLECT, "Collect")
+        env = re.search(r"\n        env:\n((?:          \S.*\n)+)", collect)
+        self.assertIsNotNone(env)
+        entries = dict(re.findall(r"^          ([A-Z_]+): (.+)$", env.group(1), re.M))
+        for name in ("DATA_GO_KR_SERVICE_KEY", "JUSO_SEARCH_KEY", "JUSO_COORD_KEY"):
+            self.assertEqual(entries.get(name), "${{ secrets.%s }}" % name, name)
+            self.assertEqual(COLLECT.count(f"secrets.{name}"), 1, name)
+        self.assertLess(collect.index("collector.mask_key"), collect.index("collector.collect"))
+
     def test_commit_only_data_and_state_on_main(self):
         commit = step(COLLECT, "Commit changes")
         self.assertIn("if: github.ref == 'refs/heads/main'", commit)

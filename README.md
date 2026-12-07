@@ -11,7 +11,9 @@ GitHub Actions가 하루 1번(04:00 KST 예약, 실제 시작은 보통 몇 시�
   https://www.data.go.kr/data/15101974/openapi.do
 - 출처: 산림청 숲서비스 및 둘레길 정보 (공공데이터포털 15158968, 지리산둘레길 구간),
   https://www.data.go.kr/data/15158968/openapi.do — `data/index_v2.json`에만 들어갑니다.
-- 전국길관광정보표준데이터(15017321, `std`)는 자리만 있고 꺼져 있습니다(`config.SOURCES["std"]`, plan A8).
+- 출처: 전국길관광정보표준데이터 (공공데이터포털 15017321, 지역 걷기길, 이용허락 저작자표시),
+  https://www.data.go.kr/data/15017321/standard.do — `data/index_v2.json`에만 들어갑니다.
+  시작·끝 좌표는 행정안전부 도로명주소 API(juso, business.juso.go.kr)로 주소를 바꾼 값입니다.
 
 ## 앱이 읽는 파일
 
@@ -24,11 +26,12 @@ https://raw.githubusercontent.com/jinhom6225/trail-walk-data/main/data/courses/<
 - `data/index.json` — `schemaVersion` · `generatedAt` · `sources[]` · `routes[]` · `items[]`.
   성공한 회차마다 `generatedAt`이 새로 바뀝니다(앱의 48시간 "기준 자료" 표시 기준).
   **1.0 앱 계약 그대로 두루누비(`dnb`)만** 들어갑니다(다른 출처가 섞이면 1.0 앱이 파일을 버림).
-- `data/index_v2.json` — 같은 봉투에 모든 출처(`dnb` + `kfs`). 항목마다 `detailHash`
+- `data/index_v2.json` — 같은 봉투에 모든 출처(`dnb` + `kfs` + `std`). 항목마다 `detailHash`
   (코스 파일에서 `generatedAt`을 뺀 내용의 sha256 앞 12자리, 선 없는 코스의 캐시 키)가 더 붙습니다. 1.1 앱이 읽습니다.
 - `data/courses/<id>.json` — 코스 하나의 선(Google encoded polyline, 정밀도 5)과 소개 글.
   내용이 바뀔 때만 다시 씁니다. 두루누비 코스는 `hasLine=false`면 이 파일이 없고,
   산림청 코스는 선이 없어도 파일이 있습니다(`polyline`·`pointCount`·`lineKm` = null, 소개·`via`(경유) 글).
+  지역 걷기길(`std`) 파일은 여기에 `agency`(관리기관)·`phone`(기관 대표 전화)이 더 있습니다.
 - 데이터 계약(필드 뜻·단위)은 앱 설계 문서 `trail_walk_guide/research.md` §6-2
   "데이터 계약"이 기준입니다. 요약:
   - id `dnb-<crsIdx>`, 길 id `dnb-r-<routeIdx>`, 좌표 `[위도, 경도]` 소수 5자리,
@@ -60,11 +63,32 @@ https://raw.githubusercontent.com/jinhom6225/trail-walk-data/main/data/courses/<
 - zip 멤버는 무압축(stored)·deflate만 풉니다.
 - 산림청 값: 이름 "지리산둘레길 {시작}–{도착}", `seq`·`level`·`updated` null, `loop`·`reservation` false,
   `region`은 소개 첫 문장의 "○○도 ○○군/시"(→ "경남 산청군"), `durationMin`은 "2~3"(시간) → 큰 값 × 60.
+- 지역 걷기길(`std`) 값: 원천에 id가 없어 `state/std_ids.json`(id → 기관코드|길명|시작지점명 + 길이·소요·끝지점·경유)
+  으로 id를 고정합니다. 한 번 준 id는 바뀌지 않습니다: 행은 같은 기본 키의 알려진 id 중 같은 칸이 가장 많은 것과
+  짝지어지고(칸을 고쳐도 id 그대로), 남은 새 행만 새 id를 받습니다 — `std-<sha1(기관코드|길명|시작지점명) 앞 12자>`
+  (공백 정리 뒤), 그 id가 이미 있으면 `sha1(…|2)`, `…|3` 순. 빠진 행의 id는 예약해 두어 다시 나오면 같은 id를 받고
+  새 행이 가져가지 않습니다. 이 파일이 깨졌거나(또는 std를 낸 뒤 없어졌으면) std는 건너뛰고 이전 자료를 그대로 둡니다
+  (⚠️ — git에서 파일을 되살리면 됩니다). 모든 칸이 같은 행은 한 번만 넣습니다(알림에 중복 수).
+  `routeId`·`seq`·`level`·`bbox`·`lineKm`·`lineHash` null, `hasLine`·`loop`·`reservation` false, `region` "서울 양천구" 꼴,
+  `distanceKm` = `stretLt`, `durationMin` = `reqreTime` ("1시간 30분" → 90, "3~4시간" → 240, 못 읽으면 null),
+  `updated` = 기준일. 이름 80자·지역 40자 초과 행은 버립니다.
+- 주소 → 좌표(`std`): 도로명 주소 → 지번 주소 순으로 juso 검색 API(결과 5개 중 시도·시군구가 같은 첫 결과,
+  없으면 "없음") → 좌표제공 API(UTM-K, 범위 밖이면 실패) → WGS84(수집기 안에서 계산, 소수 5자리).
+  검색어는 "/" 뒤·괄호·"번지"·건물/지번 번호 뒤 글을 지우고, 그래도 juso 한도(한글 40자)를 넘으면 묻지 않습니다.
+  결과는 `state/geocode.json`(정리한 주소 → `lat`·`lon`·`method`·`date`)에 남기고 새 주소만 묻습니다.
+  "그런 주소 없음"은 `method: "none"`으로 남겨 30일 뒤, 찾은 좌표는 365일 뒤 다시 묻습니다(그때 실패하거나 없다고
+  하면 이전 좌표를 그대로 씀). 실패·모르는 코드·E0010(검색어 김)·이상한 응답은 캐시에 남기지 않습니다.
+  호출 간격 0.2초, 회차당 최대 3,000회·600초(한 번의 최악 시간 62초가 남지 않으면 새 호출을 시작하지 않음).
+  키가 없거나, 키 거부·호출 과다(E0001·E0007·E0014)·연속 3번 실패면 그 회차는 저장된 좌표만 씁니다
+  (이전에 찾은 길은 그대로). 시작점을 못 찾은 길은 빼고 수를 알립니다. 처음 채울 때는 여러 회차에 나눠 채워집니다.
+- 좌표 직접 고치기: `state/geocode_overrides.json`에 `{"주소": {"lat": 37.5, "lon": 126.9}}`를 손으로 넣으면
+  캐시와 juso보다 먼저 씁니다(주소는 위와 같이 정리해서 맞춤, 한국 밖 좌표는 무시). 수집기는 이 파일을 쓰지 않습니다.
 - 선 단순화: Douglas-Peucker 허용 오차 5m, 고도는 버립니다.
 - 20% 규칙(출처별): 두루누비 코스 수가 이전보다 20% 넘게 줄거나 검증 탈락이 20%를 넘으면 이번 회차를 버리고
   (아무 파일도 쓰지 않음) 실패로 끝냅니다. 앱은 마지막 정상 자료를 그대로 씁니다.
   산림청 쪽이 API 실패·20% 규칙에 걸리면 산림청만 이전 자료(항목·코스 파일·state)를 그대로 두고
-  두루누비는 정상 기록합니다(알림에 ⚠️).
+  두루누비는 정상 기록합니다(알림에 ⚠️). 지역 걷기길도 같습니다 — 20% 규칙은 좌표를 찾은 길 수로 셉니다
+  (캐시가 없어지고 juso도 못 쓰는 회차면 이전 자료를 그대로 둡니다).
 - 바뀐 내용(새 코스·선 바뀜·정보 바뀜·사라짐)은 커밋 메시지와 Telegram 알림에 들어갑니다.
 
 ## 워크플로
@@ -78,6 +102,8 @@ https://raw.githubusercontent.com/jinhom6225/trail-walk-data/main/data/courses/<
 | 이름 | 용도 |
 |---|---|
 | `DATA_GO_KR_SERVICE_KEY` | 공공데이터포털 서비스키(디코딩 키). Collect 단계에서만 씁니다. |
+| `JUSO_SEARCH_KEY` | 도로명주소 검색 API 승인키 (없으면 저장된 좌표만 사용). Collect 단계에서만 씁니다. |
+| `JUSO_COORD_KEY` | 좌표제공 API 승인키 (없으면 저장된 좌표만 사용). Collect 단계에서만 씁니다. |
 | `TELEGRAM_BOT_TOKEN` | 수집 결과 알림 봇 토큰 (없으면 알림만 꺼짐) |
 | `TELEGRAM_CHAT_ID` | 알림 받을 채팅 id (없으면 알림만 꺼짐) |
 
@@ -91,8 +117,10 @@ python3.12 -m collector.collect                             # 실제 수집 (API
 ```
 
 - 서비스키는 환경 변수 `DATA_GO_KR_SERVICE_KEY`, 없으면 `~/.secrets/datagokr/service_key`에서 읽습니다.
+  juso 키는 `JUSO_SEARCH_KEY`·`JUSO_COORD_KEY`, 없으면 `~/.secrets/juso/search_key`·`coord_key`(선택).
   키는 출력·파일·커밋 어디에도 남기지 않습니다.
 - 종료 코드: 0 성공, 1 20% 규칙으로 중단, 2 설정 오류(키 없음), 3 API 호출 실패, 4 예기치 않은 오류.
   1·2·3이면 아무 파일도 쓰지 않습니다.
 - 테스트 입력은 `collector/tests/fixtures/real/`의 실측 응답(서비스키 제거)이고,
-  `fixtures/hand/`는 오류 경로용 손 fixture입니다.
+  `fixtures/hand/`는 오류 경로용 손 fixture입니다. juso 응답 fixture(`hand/juso_*.json`)는 키가 없던 때
+  문서 형식대로 손으로 만든 것이라, 키를 받으면 실측으로 바꿔야 합니다.

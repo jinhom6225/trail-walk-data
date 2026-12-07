@@ -1,8 +1,10 @@
-"""Register the service key and its URL-encoded forms as masked values.
+"""Register the service key, the optional juso keys and their URL-encoded
+forms as masked values.
 
 GitHub masks the secret as stored, but not `quote(key)` forms that could
 appear if a URL were ever printed. Run only inside GitHub Actions, in the
-same step that has DATA_GO_KR_SERVICE_KEY in `env`.
+same step that has DATA_GO_KR_SERVICE_KEY (and JUSO_SEARCH_KEY /
+JUSO_COORD_KEY, when set) in `env`.
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ import sys
 import urllib.parse
 from typing import Mapping, TextIO
 
-from .config import KEY_ENV
+from .config import JUSO_COORD_KEY_ENV, JUSO_SEARCH_KEY_ENV, KEY_ENV
 
 
 def main(env: Mapping[str, str], out: TextIO) -> int:
@@ -23,7 +25,8 @@ def main(env: Mapping[str, str], out: TextIO) -> int:
     if not key:
         print(f"mask_key: {KEY_ENV} is not set", file=out)
         return 1
-    forms = {key, urllib.parse.quote(key, safe=""), urllib.parse.quote_plus(key)}
+    keys = [key] + [k for k in ((env.get(n) or "").strip() for n in (JUSO_SEARCH_KEY_ENV, JUSO_COORD_KEY_ENV)) if k]
+    forms = {form for k in keys for form in (k, urllib.parse.quote(k, safe=""), urllib.parse.quote_plus(k))}
     for form in sorted(forms):
         print(f"::add-mask::{escape_command_value(form)}", file=out)
     return 0

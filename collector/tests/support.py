@@ -16,6 +16,8 @@ from typing import Callable, Dict, Iterator, List, Optional, Sequence, Union
 
 from collector import collect
 from collector.config import KEY_ENV
+from collector.errors import CallFailed
+from collector.geocode import district_of
 from collector.http_client import RawResponse
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -23,6 +25,10 @@ REAL = FIXTURES / "real"
 HAND = FIXTURES / "hand"
 
 FAKE_KEY = "FAKE+KEY/abc==SECRET123"
+FAKE_JUSO_SEARCH_KEY = "JUSO+SEARCH/def==SECRET456"
+FAKE_JUSO_COORD_KEY = "JUSO+COORD/ghi==SECRET789"
+JUSO_ENV = {"JUSO_SEARCH_KEY": FAKE_JUSO_SEARCH_KEY, "JUSO_COORD_KEY": FAKE_JUSO_COORD_KEY}
+STD_LIST_PATH = "/openapi/tn_pubr_public_stret_tursm_info_api"
 NO_KEY_FILE = Path("/nonexistent/trail-walk-data/service_key")
 GPX_NAMES = ("dnb_gpx_cycle.gpx", "dnb_gpx_dmz.gpx", "dnb_gpx_file2025.gpx", "dnb_gpx_short.gpx")
 KFS_ZIP_NUMBERS = ("1070", "1210", "1220")
@@ -88,6 +94,67 @@ def kfs_page_body(rows: Sequence[Dict[str, str]], page: int, size: int, total: i
     return b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + ET.tostring(root, encoding="utf-8")
 
 
+def real_std_rows() -> List[dict]:
+    return list(json.loads(real_bytes("std_list_p1.json"))["body"]["items"]["item"])
+
+
+def std_page_body(rows: Sequence[dict], page: int, total: int, code: str = "00") -> bytes:
+    """A std list page shaped like the real one (no `response` wrapper)."""
+    document = {
+        "header": {"resultCode": code, "resultMsg": "NORMAL SERVICE."},
+        "body": {"items": {"item": list(rows)}, "numOfRows": 100, "pageNo": page, "totalCount": total},
+    }
+    return json.dumps(document, ensure_ascii=False).encode("utf-8")
+
+
+def _digits(text: str, count: int) -> str:
+    return str(int(hashlib.sha256(text.encode("utf-8")).hexdigest(), 16))[:count]
+
+
+@dataclass
+class FakeJuso:
+    """Answers the juso search and coordinate APIs in the documented JSON
+    shape (hand-made, see fixtures/hand/README.md). Every keyword that
+    starts with a province is found, at a stable point in Korea derived from
+    the keyword; `missing` keywords have no result, `failing` keywords fail
+    like a network error, `error` answers every call."""
+
+    missing: set = field(default_factory=set)
+    failing: set = field(default_factory=set)
+    error: Optional[Outcome] = None
+    coord_override: Optional[tuple] = None
+
+    def __call__(self, url: str) -> Outcome:
+        parts = urllib.parse.urlsplit(url)
+        query = dict(urllib.parse.parse_qsl(parts.query))
+        if self.error is not None:
+            return self.error
+        if parts.path == "/addrlink/addrLinkApi.do":
+            return self.search(query["keyword"])
+        if parts.path == "/addrlink/addrCoordApi.do":
+            return self.coord(query)
+        raise AssertionError("unexpected juso path " + parts.path)
+
+    def search(self, keyword: str) -> Outcome:
+        if keyword in self.failing:
+            return CallFailed("jusoSearch", "request failed (timeout)")
+        document = json.loads(hand_bytes("juso_search_hit.json"))
+        if keyword in self.missing:
+            document = json.loads(hand_bytes("juso_search_empty.json"))
+        else:
+            row = document["results"]["juso"][0]
+            row.update(siNm=keyword.split()[0], sggNm=district_of(keyword), admCd=_digits("a" + keyword, 10).ljust(10, "1"),
+                       rnMgtSn=_digits(keyword, 12).ljust(12, "1"), buldMnnm=str(1 + int(_digits("b" + keyword, 3))))
+        return RawResponse(200, json.dumps(document, ensure_ascii=False).encode("utf-8"))
+
+    def coord(self, query: Dict[str, str]) -> Outcome:
+        document = json.loads(hand_bytes("juso_coord_hit.json"))
+        key = query["rnMgtSn"] + query["buldMnnm"]
+        x, y = self.coord_override or (900_000 + int(_digits("x" + key, 5)) * 2, 1_700_000 + int(_digits("y" + key, 5)) * 3)
+        document["results"]["juso"][0].update(entX=f"{x:.4f}", entY=f"{y:.4f}")
+        return RawResponse(200, json.dumps(document).encode("utf-8"))
+
+
 def default_kfs_zip(url: str) -> bytes:
     """The real zip for its number, else a stable real zip (by URL hash)."""
     for number in KFS_ZIP_NUMBERS:
@@ -120,7 +187,8 @@ class FakeDurunubi:
     the real GPX fixtures. `gpx` overrides single URLs (bytes or error).
 
     Also answers the kfs (산림청) list from the real rows and its GPX zips
-    from the real zips; `kfs_gpx` overrides single zip URLs."""
+    from the real zips; `kfs_gpx` overrides single zip URLs; the std list
+    from the real std page (100 rows) and the juso geocoder (`FakeJuso`)."""
 
     courses: List[dict] = field(default_factory=real_courses)
     routes: List[dict] = field(default_factory=real_routes)
@@ -132,10 +200,22 @@ class FakeDurunubi:
     kfs_total: Optional[int] = None
     kfs_error: Optional[Outcome] = None
     kfs_gpx: Dict[str, Outcome] = field(default_factory=dict)
+    std_rows: List[dict] = field(default_factory=real_std_rows)
+    std_total: Optional[int] = None
+    std_error: Optional[Outcome] = None
+    juso: FakeJuso = field(default_factory=FakeJuso)
 
     def __call__(self, url: str) -> Outcome:
         parts = urllib.parse.urlsplit(url)
         query = dict(urllib.parse.parse_qsl(parts.query))
+        if parts.netloc == "api.data.go.kr" and parts.path == STD_LIST_PATH:
+            if self.std_error is not None:
+                return self.std_error
+            page, size = int(query["pageNo"]), int(query["numOfRows"])
+            total = len(self.std_rows) if self.std_total is None else self.std_total
+            return RawResponse(200, std_page_body(self.std_rows[(page - 1) * size : page * size], page, total))
+        if parts.netloc == "business.juso.go.kr":
+            return self.juso(url)
         if parts.netloc == "apis.data.go.kr" and parts.path == KFS_LIST_PATH:
             if self.kfs_error is not None:
                 return self.kfs_error

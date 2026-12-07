@@ -58,11 +58,15 @@ jobs:
         run: python -m unittest discover -s collector/tests -t .
 
       # The collector prints only key-free lines ("summary:", "warning:");
-      # the notice and commit message files never contain the key.
+      # the notice and commit message files never contain a key. The juso
+      # geocoder keys are optional (unset: std uses state/geocode.json only);
+      # mask_key masks every key before the collector runs.
       - name: Collect
         id: collect
         env:
           DATA_GO_KR_SERVICE_KEY: ${{ secrets.DATA_GO_KR_SERVICE_KEY }}
+          JUSO_SEARCH_KEY: ${{ secrets.JUSO_SEARCH_KEY }}
+          JUSO_COORD_KEY: ${{ secrets.JUSO_COORD_KEY }}
           REFRESH_GPX: ${{ inputs.refresh_gpx }}
         run: |
           set -euo pipefail

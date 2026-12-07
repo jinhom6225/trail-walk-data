@@ -12,16 +12,16 @@ KST: Final = timezone(timedelta(hours=9))
 # Sources, in index order. `dnb` is the only source of data/index.json (the
 # 1.0 contract) and a dnb failure stops the run; every other source goes only
 # to data/index_v2.json and a failure there keeps its previous data.
-# `std` (전국길관광정보표준데이터 15017321, plan A8) is a reserved switch: it
-# has no collector yet and turning it on is a configuration error.
-SOURCES: Final[Mapping[str, bool]] = {"dnb": True, "kfs": True, "std": False}
+SOURCES: Final[Mapping[str, bool]] = {"dnb": True, "kfs": True, "std": True}
 SOURCE_NAMES: Final[Mapping[str, str]] = {
     "dnb": "한국관광공사 두루누비 정보 서비스",
     "kfs": "산림청 숲서비스 및 둘레길 정보",
+    "std": "전국길관광정보표준데이터",
 }
 INDEX_V1_SOURCES: Final = ("dnb",)
 DNB_SOURCE_URL: Final = "https://www.data.go.kr/data/15101974/openapi.do"
 KFS_SOURCE_URL: Final = "https://www.data.go.kr/data/15158968/openapi.do"
+STD_SOURCE_URL: Final = "https://www.data.go.kr/data/15017321/standard.do"
 
 # Durunubi (15101974).
 DNB_BASE: Final = "https://apis.data.go.kr/B551011/Durunubi"
@@ -50,8 +50,45 @@ KFS_GPX_REFETCH_DAYS: Final = 7
 # (dulle_26 "2019년에 폐쇄") and is left out; it never counts as a lost row.
 KFS_CLOSED_MARK: Final = "폐쇄"
 
+# 전국길관광정보표준데이터 (15017321): JSON list without the `response`
+# wrapper, ~1,344 rows; no coordinates (start/end come from the geocoder).
+STD_COURSE_LIST: Final = "https://api.data.go.kr/openapi/tn_pubr_public_stret_tursm_info_api"
+STD_SUCCESS_CODE: Final = "00"
+STD_MAX_PAGES: Final = 40
+# App limits (trail_walk_guide lib/data/validation/text_limits.dart): an
+# item over them is dropped by the app, so the collector rejects it first.
+APP_NAME_LIMIT: Final = 80
+APP_REGION_LIMIT: Final = 40
+
+# Geocoder: 행정안전부 도로명주소 API (juso) — search API -> coordinate API
+# (UTM-K). Two keys; without them the run uses state/geocode.json only.
+JUSO_SEARCH_URL: Final = "https://business.juso.go.kr/addrlink/addrLinkApi.do"
+JUSO_COORD_URL: Final = "https://business.juso.go.kr/addrlink/addrCoordApi.do"
+JUSO_ORIGINS: Final = frozenset({("https", "business.juso.go.kr")})
+JUSO_KEY_PARAM: Final = "confmKey"
+JUSO_SEARCH_KEY_ENV: Final = "JUSO_SEARCH_KEY"
+JUSO_COORD_KEY_ENV: Final = "JUSO_COORD_KEY"
+JUSO_SEARCH_KEY_FILE: Final = Path.home() / ".secrets" / "juso" / "search_key"
+JUSO_COORD_KEY_FILE: Final = Path.home() / ".secrets" / "juso" / "coord_key"
+JUSO_SUCCESS_CODE: Final = "0"
+JUSO_RETRIES: Final = 1
+# Minimum time between two juso calls, the most calls one run makes, and a
+# wall-clock budget for all of them (the workflow job has 30 minutes).
+GEOCODE_INTERVAL_SECONDS: Final = 0.2
+GEOCODE_MAX_CALLS: Final = 3000
+GEOCODE_BUDGET_SECONDS: Final = 600.0
+# This many juso calls failing in a row stops calling for the run.
+GEOCODE_MAX_CONSECUTIVE_FAILURES: Final = 3
+# UTM-K easting/northing that can be in Korea (checked before converting).
+UTMK_X_RANGE: Final = (600_000.0, 1_500_000.0)
+UTMK_Y_RANGE: Final = (1_400_000.0, 2_300_000.0)
+# A "no such address" answer is asked again after this many days.
+GEOCODE_RETRY_DAYS: Final = 30
+# A found point is asked again after this many days (kept if that fails).
+GEOCODE_REFRESH_DAYS: Final = 365
+
 # HTTP. Only these origins are ever requested; the key goes only to the API.
-API_ORIGINS: Final = frozenset({("https", "apis.data.go.kr")})
+API_ORIGINS: Final = frozenset({("https", "apis.data.go.kr"), ("https", "api.data.go.kr")})
 DNB_GPX_ORIGINS: Final = frozenset({("https", "www.durunubi.kr")})
 KFS_GPX_ORIGINS: Final = frozenset({("https", "www.forest.go.kr")})
 GPX_ORIGINS: Final = DNB_GPX_ORIGINS | KFS_GPX_ORIGINS
@@ -92,3 +129,6 @@ INDEX_PATH: Final = Path("data") / "index.json"
 INDEX_V2_PATH: Final = Path("data") / "index_v2.json"
 COURSES_DIR: Final = Path("data") / "courses"
 STATE_PATH: Final = Path("state") / "gpx.json"
+GEOCODE_PATH: Final = Path("state") / "geocode.json"
+GEOCODE_OVERRIDES_PATH: Final = Path("state") / "geocode_overrides.json"
+STD_IDS_PATH: Final = Path("state") / "std_ids.json"

@@ -1,0 +1,12 @@
+{
+  "name": "std_list_p1",
+  "url": "https://api.data.go.kr/openapi/tn_pubr_public_stret_tursm_info_api",
+  "params": {
+    "pageNo": "1",
+    "numOfRows": "100",
+    "type": "json"
+  },
+  "status": 200,
+  "content_type": "application/json",
+  "bytes": 76101
+}

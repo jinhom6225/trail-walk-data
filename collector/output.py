@@ -7,8 +7,10 @@
   also carries `detailHash` (the course file's hash, D32) — read by 1.1;
 - `data/courses/<id>.json`: one line per course, rewritten only when its
   content changes (its `generatedAt` is kept otherwise). Courses of v2-only
-  sources also get a file without a line (`polyline: null`) for their text;
-- `state/gpx.json`: written only when it changes.
+  sources also get a file without a line (`polyline: null`) for their text
+  (std adds `agency` and `phone`);
+- `state/gpx.json`, `state/geocode.json`, `state/std_ids.json`: written
+  only when they change.
 Files are written atomically (temp file + rename) after the whole run is
 built and checked; nothing is written when the run is aborted.
 """
@@ -37,7 +39,9 @@ from .geometry import Line, decode_polyline, line_hash
 from .records import Course, Route
 
 Document = Dict[str, Any]
-_COURSE_FILE = re.compile(r"^(?:dnb|kfs)-[A-Za-z0-9_]{1,64}\.json$")
+_COURSE_FILE = re.compile(r"^(?:dnb|kfs|std)-[A-Za-z0-9_]{1,64}\.json$")
+# Course-file keys only a source without line or route has (std, D26/D28).
+_CONTACT_SOURCES = ("std",)
 
 
 @dataclass(frozen=True)
@@ -55,7 +59,12 @@ class WriteStats:
     courses_deleted: int
 
 
+def _point_list(point: Optional[Tuple[float, float]]) -> Optional[List[float]]:
+    return list(point) if point is not None else None
+
+
 def index_item(course: Course, line: Optional[Line]) -> Document:
+    """A course without a line may still have geocoded `start`/`end` (std)."""
     return {
         "id": course.id,
         "source": course.source,
@@ -68,8 +77,8 @@ def index_item(course: Course, line: Optional[Line]) -> Document:
         "level": course.level,
         "loop": course.loop,
         "reservation": course.reservation,
-        "start": list(line.start) if line else None,
-        "end": list(line.end) if line else None,
+        "start": list(line.start) if line else _point_list(course.start),
+        "end": list(line.end) if line else _point_list(course.end),
         "bbox": list(line.bbox) if line else None,
         "lineKm": line.line_km if line else None,
         "lineHash": line.line_hash if line else None,
@@ -95,6 +104,9 @@ def course_document(course: Course, line: Optional[Line], generated_at: str) -> 
     }
     if course.source not in INDEX_V1_SOURCES:
         doc["via"] = course.via
+    if course.source in _CONTACT_SOURCES:
+        doc["agency"] = course.agency
+        doc["phone"] = course.phone
     doc["sourceUrl"] = course.source_url
     return doc
 
@@ -238,9 +250,12 @@ def apply(
     courses: Mapping[str, Document],
     state_text: str,
     index_v2: Optional[Document] = None,
+    extra_state: Optional[Mapping[Path, str]] = None,
 ) -> WriteStats:
     """Write course files, remove course files no longer listed, then the
-    state and finally the indexes (the files the app reads first)."""
+    state (and `extra_state`: repo-relative path -> text, e.g. the geocode
+    cache and the std id map) and finally the indexes (the files the app
+    reads first)."""
     stray = [item.get("source") for item in index["items"] if item.get("source") not in INDEX_V1_SOURCES]
     if stray:
         raise ValueError("data/index.json may only list Durunubi courses")
@@ -253,6 +268,8 @@ def apply(
                 path.unlink()
                 deleted.append(path)
     _write_if_changed(repo / STATE_PATH, state_text)
+    for relative, text in sorted((extra_state or {}).items()):
+        _write_if_changed(repo / relative, text)
     if index_v2 is not None:
         write_text_atomic(repo / INDEX_V2_PATH, dumps_compact(index_v2))
     write_text_atomic(repo / INDEX_PATH, dumps_compact(index))

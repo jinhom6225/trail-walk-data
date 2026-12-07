@@ -122,7 +122,11 @@ def _with_retries(
 
 
 class ApiClient:
-    """Calls one data.go.kr operation with retries; the key is added last."""
+    """Calls one keyed API operation with retries; the key is added last.
+
+    Each client has its own origins and key parameter: the data.go.kr key
+    (`serviceKey`) can never reach another API, nor a juso key (`confmKey`)
+    data.go.kr."""
 
     def __init__(
         self,
@@ -131,16 +135,20 @@ class ApiClient:
         sleep: Callable[[float], None],
         timeout: float = TIMEOUT_SECONDS,
         retries: int = RETRIES,
+        origins: FrozenSet[Tuple[str, str]] = API_ORIGINS,
+        key_param: str = KEY_PARAM,
     ) -> None:
         self._transport = transport
         self._key = key
         self._sleep = sleep
         self._timeout = timeout
         self._retries = retries
+        self._origins = origins
+        self._key_param = key_param
 
     def call(self, base_url: str, operation: str, params: Params, decode: Callable[[bytes], T]) -> T:
-        check_url(base_url, API_ORIGINS)
-        url = base_url + "?" + urllib.parse.urlencode(list(params) + [(KEY_PARAM, self._key)])
+        check_url(base_url, self._origins)
+        url = base_url + "?" + urllib.parse.urlencode(list(params) + [(self._key_param, self._key)])
 
         def attempt() -> T:
             response = self._transport.get(url, operation=operation, timeout=self._timeout, max_bytes=MAX_API_BYTES)

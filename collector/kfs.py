@@ -39,6 +39,7 @@ from .geometry import LineRead, build_line
 from .gpx import GpxError, gpx_from_zip, join_tracks, parse_gpx, parse_gpx_tracks, refuse_declarations
 from .http_client import ApiClient
 from .records import Course, RecordInvalid, Route
+from .regions import PROVINCES
 from .textclean import clean_text
 
 SOURCE = "kfs"
@@ -53,16 +54,8 @@ _HOURS = re.compile(r"^(\d{1,2}(?:\.\d+)?)\s*(?:[~\-–]\s*(\d{1,2}(?:\.\d+)?))?
 _DISTANCE = re.compile(r"^\d{1,4}(?:\.\d+)?$")
 # A sentence ends at a period that is not a decimal point ("13.4km").
 _SENTENCE_END = re.compile(r"\.(?!\d)")
-# Province names as written in the intros -> the short form Durunubi uses
-# in `sigun` ("경남 거제시").
-_PROVINCES = {
-    "서울특별시": "서울", "부산광역시": "부산", "대구광역시": "대구", "인천광역시": "인천", "광주광역시": "광주",
-    "대전광역시": "대전", "울산광역시": "울산", "세종특별자치시": "세종", "경기도": "경기", "강원도": "강원",
-    "강원특별자치도": "강원", "충청북도": "충북", "충청남도": "충남", "전라북도": "전북", "전북특별자치도": "전북",
-    "전라남도": "전남", "경상북도": "경북", "경상남도": "경남", "제주특별자치도": "제주",
-}
 _REGION = re.compile(
-    "(" + "|".join(sorted(map(re.escape, _PROVINCES), key=len, reverse=True)) + ")"
+    "(" + "|".join(sorted(map(re.escape, PROVINCES), key=len, reverse=True)) + ")"
     r"\s*([가-힣]{1,6}?[시군구])(?=$|[^가-힣]|에서|과|와|의|을|를)"
 )
 
@@ -162,7 +155,7 @@ def parse_region(intro: str) -> Optional[str]:
     province with a city or county."""
     first = _SENTENCE_END.split(intro or "", maxsplit=1)[0]
     match = _REGION.search(first)
-    return f"{_PROVINCES[match.group(1)]} {match.group(2)}" if match else None
+    return f"{PROVINCES[match.group(1)]} {match.group(2)}" if match else None
 
 
 def check_gpx_url(url: Any) -> Optional[str]:

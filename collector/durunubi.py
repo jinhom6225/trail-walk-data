@@ -30,12 +30,12 @@ class Page:
     total_count: Optional[int]
 
 
-def _safe_code(value: Any) -> str:
+def safe_code(value: Any) -> str:
     text = str(value)
     return text if _SAFE_CODE.match(text) else "?"
 
 
-def _load_json(operation: str, body: bytes) -> Any:
+def load_json(operation: str, body: bytes) -> Any:
     if body.startswith(b"\xef\xbb\xbf"):
         body = body[3:]
     try:
@@ -52,7 +52,7 @@ def _load_json(operation: str, body: bytes) -> Any:
         raise CallFailed(operation, "broken JSON") from None
 
 
-def _items(operation: str, raw: Any) -> Tuple[Row, ...]:
+def page_items(operation: str, raw: Any) -> Tuple[Row, ...]:
     if raw in ("", None):
         return ()
     if not isinstance(raw, dict):
@@ -65,14 +65,14 @@ def _items(operation: str, raw: Any) -> Tuple[Row, ...]:
 
 
 def decode_page(operation: str, body: bytes) -> Page:
-    document = _load_json(operation, body)
+    document = load_json(operation, body)
     response = document.get("response") if isinstance(document, dict) else None
     if not isinstance(response, dict):
         raise CallFailed(operation, "no response object", retryable=False)
     header = response.get("header") if isinstance(response.get("header"), dict) else {}
     code = header.get("resultCode")
     if code != SUCCESS_CODE:
-        raise CallFailed(operation, "result code", result_code=_safe_code(code))
+        raise CallFailed(operation, "result code", result_code=safe_code(code))
     result = response.get("body")
     if not isinstance(result, dict):
         return Page(items=(), total_count=None)
@@ -81,7 +81,7 @@ def decode_page(operation: str, body: bytes) -> Page:
         total_count = None if total is None else int(total)
     except (TypeError, ValueError):
         raise CallFailed(operation, "bad totalCount", retryable=False) from None
-    return Page(items=_items(operation, result.get("items")), total_count=total_count)
+    return Page(items=page_items(operation, result.get("items")), total_count=total_count)
 
 
 def fetch_all(
