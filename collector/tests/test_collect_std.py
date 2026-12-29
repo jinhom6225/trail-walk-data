@@ -60,6 +60,18 @@ def std_files(repo):
     return {k: v for k, v in snapshot(repo / "data" / "courses").items() if k.startswith("std-")}
 
 
+_std_on = mock.patch.dict(config.SOURCES, {"std": True})
+
+
+def setUpModule():
+    """std is off in this repository (A19); its code is tested switched on."""
+    _std_on.start()
+
+
+def tearDownModule():
+    _std_on.stop()
+
+
 class FirstRunTest(unittest.TestCase):
     def test_index_json_is_identical_with_std_on_off_or_failing(self):
         texts = {}

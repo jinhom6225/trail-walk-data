@@ -80,6 +80,9 @@ https://raw.githubusercontent.com/jinhom6225/trail-walk-data/main/data/courses/<
   한 시군이 두 도로 적혀 있으면 많이 쓴 쪽(dulle_14만 "전라북도 구례군"), 같은 수면 모름. 아는 곳이 하나도
   없으면 null로 둡니다(지금 dulle_5 어천–운리: 소개·상세·경유에 시군·읍면이 없고 GPX도 없음). 좌표로 시군을 찾지는
   않습니다(저장소에 시군 경계 자료가 없음). null로 남은 코스는 로그에 `info: <id>: no 시군 …`, `fetched kfs:` 줄에 `noRegion`.
+- **지역 걷기길(`std`)은 여기서 모으지 않습니다**(`config.SOURCES` 꺼짐, 2026-12-29). 시작점 좌표를 주는 juso 좌표제공 API의
+  결과는 국외로 내보낼 수 없어, 한국에 있는 서버가 모으고 앱에 직접 줍니다. 이 저장소·Actions에는 juso 키와 좌표를
+  넣지 않습니다. 아래 `std`·주소 변환 설명은 남아 있는 코드의 동작입니다.
 - 지역 걷기길(`std`) 값: 원천에 id가 없어 `state/std_ids.json`(id → 기관코드|길명|시작지점명 + 길이·소요·끝지점·경유)
   으로 id를 고정합니다. 한 번 준 id는 바뀌지 않습니다: 행은 같은 기본 키의 알려진 id 중 같은 칸이 가장 많은 것과
   짝지어지고(칸을 고쳐도 id 그대로), 남은 새 행만 새 id를 받습니다 — `std-<sha1(기관코드|길명|시작지점명) 앞 12자>`
@@ -119,8 +122,6 @@ https://raw.githubusercontent.com/jinhom6225/trail-walk-data/main/data/courses/<
 | 이름 | 용도 |
 |---|---|
 | `DATA_GO_KR_SERVICE_KEY` | 공공데이터포털 서비스키(디코딩 키). Collect 단계에서만 씁니다. |
-| `JUSO_SEARCH_KEY` | 도로명주소 검색 API 승인키 (없으면 저장된 좌표만 사용). Collect 단계에서만 씁니다. |
-| `JUSO_COORD_KEY` | 좌표제공 API 승인키 (없으면 저장된 좌표만 사용). Collect 단계에서만 씁니다. |
 | `TELEGRAM_BOT_TOKEN` | 수집 결과 알림 봇 토큰 (없으면 알림만 꺼짐) |
 | `TELEGRAM_CHAT_ID` | 알림 받을 채팅 id (없으면 알림만 꺼짐) |
 

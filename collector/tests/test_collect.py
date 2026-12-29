@@ -65,9 +65,9 @@ class FirstRunTest(unittest.TestCase):
             self.assertIn(f"summary: items={ALL_TOTAL} noLine={KFS_NO_LINE}", result.out)
             self.assertIn("pointCount min=", result.out)
 
-    def test_every_source_is_on(self):
-        # A8: std is collected now (was the "std off" placeholder).
-        self.assertEqual(dict(config.SOURCES), {"dnb": True, "kfs": True, "std": True})
+    def test_std_is_off_and_the_others_are_on(self):
+        # A19: std moved to the Korean home server (config.SOURCES).
+        self.assertEqual(dict(config.SOURCES), {"dnb": True, "kfs": True, "std": False})
 
     def test_gpx_failure_on_first_run_means_no_line(self):
         target = real_courses()[0]["gpxpath"]
@@ -261,7 +261,8 @@ class AbortTest(unittest.TestCase):
     def test_source_switched_on_without_a_collector_is_a_config_error(self):
         # Was the A8 hook for std; the rule stays for any unregistered source.
         registry = {k: v for k, v in sources.REGISTRY.items() if k != "std"}
-        with temp_repo() as repo, mock.patch.object(sources, "REGISTRY", registry):
+        with temp_repo() as repo, mock.patch.object(sources, "REGISTRY", registry), \
+                mock.patch.dict(config.SOURCES, {"std": True}):
             result = run_collect(repo)
             self.assertEqual(result.code, 2, result.text)
             self.assertEqual(result.transport.calls, [])

@@ -12,7 +12,11 @@ KST: Final = timezone(timedelta(hours=9))
 # Sources, in index order. `dnb` is the only source of data/index.json (the
 # 1.0 contract) and a dnb failure stops the run; every other source goes only
 # to data/index_v2.json and a failure there keeps its previous data.
-SOURCES: Final[Mapping[str, bool]] = {"dnb": True, "kfs": True, "std": True}
+# `std` stays off here: its start points come from the juso coordinate API,
+# whose results may only be stored in Korea, and this repository is public
+# and runs on GitHub. The app gets std from the Korean home server instead
+# (trail_walk_guide research §17 D45). test_no_std_data guards it.
+SOURCES: Final[Mapping[str, bool]] = {"dnb": True, "kfs": True, "std": False}
 SOURCE_NAMES: Final[Mapping[str, str]] = {
     "dnb": "한국관광공사 두루누비 정보 서비스",
     "kfs": "산림청 숲서비스 및 둘레길 정보",

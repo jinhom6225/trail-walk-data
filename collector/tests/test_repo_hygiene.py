@@ -1,9 +1,12 @@
 """Repository settings the collector relies on (security review)."""
 
+import json
 import re
 import subprocess
 import unittest
 from pathlib import Path
+
+from collector.config import SOURCES
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -22,6 +25,20 @@ class GitignoreTest(unittest.TestCase):
         lines = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
         for pattern in ("__pycache__/", "*.pyc", "*.key", ".env", "raw/", "*.gpx", "!collector/tests/fixtures/**/*.gpx"):
             self.assertIn(pattern, lines)
+
+
+class NoStdDataTest(unittest.TestCase):
+    """juso coordinates may only be stored in Korea; this repository is public."""
+
+    def test_std_source_is_off(self):
+        self.assertIs(SOURCES["std"], False)
+
+    def test_no_std_data_or_geocode_cache_in_the_repository(self):
+        index = json.loads((ROOT / "data" / "index_v2.json").read_text(encoding="utf-8"))
+        self.assertFalse([item["id"] for item in index["items"] if item["source"] == "std"])
+        self.assertFalse(sorted(p.name for p in (ROOT / "data" / "courses").glob("std-*")))
+        self.assertFalse((ROOT / "state" / "geocode.json").exists())
+        self.assertFalse((ROOT / "state" / "geocode_overrides.json").exists())
 
 
 class CollectWorkflowTest(unittest.TestCase):
@@ -49,15 +66,9 @@ class CollectWorkflowTest(unittest.TestCase):
         self.assertLess(collect.index("collector.mask_key"), collect.index("collector.collect"))
         self.assertNotIn("set -x", COLLECT + KEEPALIVE)
 
-    def test_juso_keys_sit_beside_the_data_key_and_are_masked_first(self):
-        collect = step(COLLECT, "Collect")
-        env = re.search(r"\n        env:\n((?:          \S.*\n)+)", collect)
-        self.assertIsNotNone(env)
-        entries = dict(re.findall(r"^          ([A-Z_]+): (.+)$", env.group(1), re.M))
-        for name in ("DATA_GO_KR_SERVICE_KEY", "JUSO_SEARCH_KEY", "JUSO_COORD_KEY"):
-            self.assertEqual(entries.get(name), "${{ secrets.%s }}" % name, name)
-            self.assertEqual(COLLECT.count(f"secrets.{name}"), 1, name)
-        self.assertLess(collect.index("collector.mask_key"), collect.index("collector.collect"))
+    def test_no_juso_key_in_any_workflow(self):
+        for path in WORKFLOWS.glob("*.yml"):
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"secrets\.JUSO", path.name)
 
     def test_commit_only_data_and_state_on_main(self):
         commit = step(COLLECT, "Commit changes")
